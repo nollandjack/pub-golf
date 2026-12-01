@@ -12,6 +12,7 @@ export function render(root, s, ctx) {
   const m = s.mine;
   if (m.nextHole == null) { root.append(el('h2', null, 'All done'), el('p', null, 'Your team has finished the course.')); return challenges(root, s, ctx); }
   const hole = s.holes.find(h => h.hole === m.nextHole);
+  if (!hole || hole.hidden) { root.append(el('h2', null, 'Hole ' + m.nextHole), el('p', 'card', 'Not revealed yet. Scores open once a ref reveals it.')); return challenges(root, s, ctx); }
   root.append(el('h2', null, 'Hole ' + hole.hole + ', ' + hole.name));
   root.append(el('p', 'sub', hole.drink || 'Drink'));
   if (hole.kind === 'race') { root.append(el('p', null, 'This is the boat race. A ref enters the times, nothing to do here.')); return challenges(root, s, ctx); }

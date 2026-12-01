@@ -14,7 +14,7 @@ test('public sees the board but no private parts', () => {
   assert.equal(s.who.role, 'public');
   assert.equal(s.board.length, 4);
   assert.equal(s.tab, undefined); assert.equal(s.queue, undefined); assert.equal(s.admin, undefined);
-  assert.equal(s.holes.find(h => h.hole === 2).hazard, 'hidden');
+  assert.deepEqual(Object.keys(s.holes.find(h => h.hole === 2)).sort(), ['area', 'hidden', 'hole', 'kind']);
   assert.deepEqual(s.teams[0].members, ['Ava', 'Ben', 'Cal']);
 });
 
@@ -307,4 +307,77 @@ test('a Sheet that returns every value as text still works', () => {
   const b = get(store, '').board;
   assert.equal(b.find(r => r.team === 1).byHole[3], -2 - 3);
   assert.equal(b.find(r => r.team === 2).byHole[3], 15);
+});
+
+const SECRET = ['Royal Hotel', 'Espresso martini', 'wrong-hand', 'Coach and Horses', 'Guinness', 'Fireball', 'Beresford', '151.2412', '-33.9146'];
+
+test('before any reveal, players see hole 1 only and nothing about the rest', () => {
+  for (const k of ['', 'kteam1', 'kcap1']) {
+    const s = get(fresh(), k);
+    assert.equal(s.revealed, 1);
+    const h1 = s.holes.find(h => h.hole === 1);
+    assert.equal(h1.name, 'The house'); assert.equal(h1.hidden, false);
+    const text = JSON.stringify(s.holes.filter(h => h.hole > 1));
+    SECRET.forEach(w => assert.ok(!text.includes(w), k + ' can see ' + w));
+    assert.ok(s.holes.filter(h => h.hole > 1).every(h => h.hidden && !h.name && !h.drink && !h.hazard && h.lat === undefined));
+  }
+});
+
+test('hidden holes get a shaded area that does not sit on the pub and stays put', () => {
+  const a = get(fresh(), '').holes.find(h => h.hole === 2).area;
+  const b = get(fresh(), '').holes.find(h => h.hole === 2).area;
+  assert.deepEqual(a, b);
+  const dy = (a.lat - -33.9146) * 111320, dx = (a.lng - 151.2412) * 111320 * Math.cos(-33.9146 * Math.PI / 180);
+  const off = Math.hypot(dx, dy);
+  assert.ok(off > 100 && off < a.radius, 'offset ' + off);
+  assert.equal(get(fresh(), '').holes.find(h => h.hole === 1).area, undefined);
+});
+
+test('refs and Jack see every hole in full, marked hidden or showing', () => {
+  const s = get(fresh(), 'kref');
+  assert.equal(s.holes.find(h => h.hole === 2).name, 'Royal Hotel');
+  assert.equal(s.holes.find(h => h.hole === 2).hidden, true);
+  assert.equal(s.holes.find(h => h.hole === 1).hidden, false);
+});
+
+test('a ref reveals the next hole for everyone at once, hazard and all', () => {
+  const store = fresh();
+  const r = post(store, 'kref', 'revealNext', { from: 1 });
+  assert.equal(r.ok, true); assert.equal(r.result, 2);
+  for (const k of ['', 'kcap3']) {
+    const h = get(store, k).holes.find(x => x.hole === 2);
+    assert.equal(h.name, 'Royal Hotel'); assert.equal(h.drink, 'Espresso martini'); assert.equal(h.hazard, 'wrong-hand'); assert.equal(h.hidden, false);
+    assert.equal(get(store, k).holes.find(x => x.hole === 3).name, undefined);
+  }
+});
+
+test('two refs pressing at once only reveal one hole', () => {
+  const store = fresh();
+  assert.equal(post(store, 'kref', 'revealNext', { from: 1 }).ok, true);
+  assert.match(post(store, 'kadmin', 'revealNext', { from: 1 }).error, /Hole 2 is the latest/);
+  assert.equal(get(store, '').revealed, 2);
+});
+
+test('only refs and Jack can reveal or hide', () => {
+  const store = fresh();
+  ['', 'kteam1', 'kcap1'].forEach(k => assert.equal(post(store, k, 'revealNext', { from: 1 }).ok, false));
+  assert.equal(get(store, '').revealed, 1);
+});
+
+test('hide undoes a reveal but never hides hole 1, and reveal stops at the last hole', () => {
+  const store = fresh();
+  assert.match(post(store, 'kref', 'hideLast', { from: 1 }).error, /Hole 1 always shows/);
+  for (let i = 1; i < 7; i++) assert.equal(post(store, 'kref', 'revealNext', { from: i }).ok, true);
+  assert.match(post(store, 'kref', 'revealNext', { from: 7 }).error, /already revealed/);
+  assert.equal(post(store, 'kadmin', 'hideLast', { from: 7 }).result, 6);
+  assert.equal(get(store, '').holes.find(h => h.hole === 7).name, undefined);
+});
+
+test('captains cannot enter scores for a hole that is not showing yet', () => {
+  const store = fresh();
+  post(store, 'kadmin', 'overrideCard', { team: 1, hole: 1, reason: 'test', scores: scores(T1, 3) });
+  assert.equal(get(store, 'kcap1').mine.nextHole, 2);
+  assert.match(post(store, 'kcap1', 'submitCard', { hole: 2, scores: scores(T1, 3) }).error, /not been revealed/);
+  post(store, 'kref', 'revealNext', { from: 1 });
+  assert.equal(post(store, 'kcap1', 'submitCard', { hole: 2, scores: scores(T1, 3) }).ok, true);
 });

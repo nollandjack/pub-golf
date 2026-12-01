@@ -15,7 +15,7 @@ export function render(root, s, ctx) {
     who.append(b);
   });
   const venue = el('select');
-  s.holes.map(h => h.name).concat(['Uber', 'Light rail', 'Other']).forEach(v => venue.append(el('option', null, v)));
+  s.holes.filter(h => !h.hidden).map(h => h.name).concat(['Uber', 'Light rail', 'Other']).forEach(v => venue.append(el('option', null, v)));
   const item = el('input'); item.placeholder = 'What was it, e.g. round of Guinness';
   const amount = el('input'); amount.type = 'number'; amount.step = '0.01'; amount.min = 0; amount.placeholder = 'Total $';
   const forBox = el('div', 'row');

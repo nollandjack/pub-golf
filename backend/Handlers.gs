@@ -16,7 +16,7 @@ function num_(v) { return v === '' || v == null ? null : Number(v); }
 function bool_(v) { return v === true || v === 'TRUE' || v === 'true'; }
 
 function load_(store) {
-  const settings = { missedExtra: 5, raceFirst: -2, raceStep: 2, raceDnf: 15, pokiesBonus: 3, tiebreakOrder: [] };
+  const settings = { missedExtra: 5, raceFirst: -2, raceStep: 2, raceDnf: 15, pokiesBonus: 3, tiebreakOrder: [], revealed: 1 };
   store.all('Settings').forEach(r => { settings[r.key] = parseJson_(r.value, r.value); });
   return {
     settings,
@@ -50,17 +50,51 @@ function publicSettings_(settings) {
   return ruleSettings(settings);
 }
 
+// Highest hole everyone can see. Hole 1 always shows. Refs and Jack move it on the night.
+function revealedOf_(d) {
+  const n = Math.floor(Number(d.settings.revealed));
+  const last = d.holes.length ? d.holes[d.holes.length - 1].hole : 1;
+  return Math.min(Math.max(isFinite(n) ? n : 1, 1), last);
+}
+
+function hash_(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+
+// A shaded circle near the pub. The centre is moved off the pub by a secret amount, so the pin cannot be worked out from it.
+var AREA_RADIUS = 500;
+function areaOf_(d, h) {
+  if (h.lat == null || h.lng == null) return null;
+  const admin = d.codes.find(c => c.role === 'admin') || { code: '' };
+  const rng = mulberry32(hash_(admin.code + '|' + h.hole + '|' + h.name));
+  const dist = AREA_RADIUS * (0.25 + 0.45 * rng()), ang = 2 * Math.PI * rng();
+  const lat = h.lat + (dist * Math.cos(ang)) / 111320;
+  const lng = h.lng + (dist * Math.sin(ang)) / (111320 * Math.cos(h.lat * Math.PI / 180));
+  return { lat: Math.round(lat * 10000) / 10000, lng: Math.round(lng * 10000) / 10000, radius: AREA_RADIUS };
+}
+
+// Players get only the hole number, its kind and a rough area until the hole is revealed. Nothing else leaves the server.
+function holesFor_(d, staff) {
+  const revealed = revealedOf_(d);
+  return d.holes.map(h => {
+    if (staff || h.hole <= revealed) return Object.assign({}, h, { hidden: h.hole > revealed });
+    return { hole: h.hole, kind: h.kind, hidden: true, area: areaOf_(d, h) };
+  });
+}
+
 function state_(d, who, store) {
   const board = leaderboard(d);
   const staff = who.role === 'admin' || who.role === 'ref';
-  const reached = board.reduce((m, r) => Math.max(m, r.nextHole == null ? 999 : r.nextHole), 0);
   const teamName = id => (d.teams.find(t => t.id === id) || {}).name || 'Team ' + id;
   const faces = {};
   d.people.forEach(p => { if (p.photoId) faces[p.name] = store.photoUrl(p.photoId); });
   const s = {
     who: { role: who.role, team: who.team, person: who.person },
     settings: publicSettings_(d.settings),
-    holes: d.holes.map(h => Object.assign({}, h, { hazard: staff || h.hole <= reached ? h.hazard : (h.hazard ? 'hidden' : '') })),
+    revealed: revealedOf_(d),
+    holes: holesFor_(d, staff),
     teams: d.teams.map(t => ({ id: t.id, name: t.name, captain: t.captain, members: rosterOf(d.people, t.id) })),
     faces,
     refs: d.people.filter(p => p.role === 'ref').map(p => p.name),
@@ -141,6 +175,7 @@ ACTIONS.submitCard = function (req, d, who, store, now) {
   const row = leaderboard(d).find(r => r.team === who.team);
   if (!row || row.nextHole == null) return { error: 'Your team has finished the course' };
   if (row.nextHole !== hole.hole) return { error: 'Your team is on hole ' + row.nextHole };
+  if (hole.hole > revealedOf_(d)) return { error: 'That hole has not been revealed yet' };
   if (d.cards.some(c => c.team === who.team && c.hole === hole.hole && c.status === 'pending')) return { error: 'This hole is already waiting to be confirmed' };
   const scores = cleanScores_(req.scores, rosterOf(d.people, who.team));
   if (typeof scores === 'string') return { error: scores };
@@ -327,3 +362,18 @@ ACTIONS.tiebreak = function (req, d, who, store) {
   const order = (req.order || []).map(Number).filter(id => d.teams.some(t => t.id === id));
   setSetting_(store, 'tiebreakOrder', order);
 };
+
+// Shared reveal. One press shows the next hole to everyone. from must match what the screen showed, so two refs pressing at once only move it once.
+function moveReveal_(req, d, who, store, step) {
+  if (who.role !== 'ref' && who.role !== 'admin') return { error: 'Only refs and Jack can do that' };
+  const now = revealedOf_(d);
+  if (Number(req.from) !== now) return { error: 'Someone else just changed it. Hole ' + now + ' is the latest one showing.' };
+  const last = d.holes.length ? d.holes[d.holes.length - 1].hole : 1;
+  const next = now + step;
+  if (next < 1) return { error: 'Hole 1 always shows' };
+  if (next > last) return { error: 'Every hole is already revealed' };
+  setSetting_(store, 'revealed', next);
+  return { result: next };
+}
+ACTIONS.revealNext = (req, d, who, store) => moveReveal_(req, d, who, store, 1);
+ACTIONS.hideLast = (req, d, who, store) => moveReveal_(req, d, who, store, -1);

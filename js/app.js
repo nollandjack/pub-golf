@@ -9,6 +9,7 @@ import * as confirm from './confirm.js';
 import * as race from './race.js';
 import * as tab from './tab.js';
 import * as admin from './admin.js';
+import * as ref from './ref.js';
 
 const any = () => true;
 const is = (...roles) => s => roles.includes(s.who.role);
@@ -16,6 +17,7 @@ const is = (...roles) => s => roles.includes(s.who.role);
 const VIEWS = [
   { id: 'board', label: 'Board', show: any, mod: board, live: true },
   { id: 'card', label: 'Scorecard', show: is('captain'), mod: scorecard },
+  { id: 'ref', label: 'Ref', show: is('ref', 'admin'), mod: ref, live: true },
   { id: 'confirm', label: 'Confirm', show: is('captain', 'ref', 'admin'), mod: confirm, live: true },
   { id: 'race', label: 'Race and pokies', show: is('ref', 'admin'), mod: race },
   { id: 'tab', label: 'Tab', show: is('team', 'captain'), mod: tab },
